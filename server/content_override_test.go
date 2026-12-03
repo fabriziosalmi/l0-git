@@ -303,7 +303,8 @@ func TestSecretsScan_JWTSignatureLength(t *testing.T) {
 		want bool
 	}{
 		{"HS256-length signature", jwtWithSignature(43), true},
-		{"RS256-length signature", jwtWithSignature(62) + highEntropyAlnum(62) + highEntropyAlnum(62), true},
+		{"ES256-length signature", jwtWithSignature(86), true},
+		{"RS256-length signature", jwtWithSignature(342), true},
 		{"one character short", jwtWithSignature(42), false},
 		// benchmarks/waf-corpus/headers-benign.json:143 in zion, reported at
 		// error by 0.3.3: an 11-character "signature".
