@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **`network_scan` skips Rust `#[cfg(test)]` items, drops doc-placeholders by default, and reports a private address in documentation only when it appears in a second file.** The `#[cfg(test)]` skip follows the item's brace scope (strings, raw strings, char literals and comments are not counted), so code after the module's closing brace is still scanned; it honours `skip_default_fixture_paths` like test files do. `doc-placeholder` (`1.2.3.4`, `1.2.3.0/24`, `2.2.2.2`) comes back with the new `report_doc_placeholders: true`. A private or link-local literal in a Markdown/reST/AsciiDoc file or under `docs/` is reported only when the same literal is also in another scanned file: a second doc page, or a source or config file outside test code. `secrets_scan` and `connection_strings` are unchanged. Measured on two local repositories with the previous build and this one back to back: proxxx 173 to 42 findings, zion 581 to 260 (one row per address; 0 added), every removed one classified as test code, a placeholder or a single-file doc example, none otherwise.
+
 ## [0.4.0] - 2026-12-03
 
 ### Added

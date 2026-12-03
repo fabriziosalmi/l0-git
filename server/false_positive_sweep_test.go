@@ -121,7 +121,9 @@ func TestNetworkScan_ResolversAndPlaceholdersAreInfo(t *testing.T) {
 	for name, addr := range cases {
 		t.Run(name, func(t *testing.T) {
 			root := initRepoWithFiles(t, map[string]string{"conf.yaml": "dns: " + addr + "\n"})
-			fs, err := checkNetworkScan(context.Background(), root, nil)
+			// Placeholders are dropped by default; the opt-in brings them back
+			// so their classification can be asserted here.
+			fs, err := checkNetworkScan(context.Background(), root, json.RawMessage(`{"report_doc_placeholders": true}`))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -142,13 +144,21 @@ func TestNetworkScan_ResolversAndPlaceholdersAreInfo(t *testing.T) {
 // RFC-designated documentation ranges stay suppressed outright: they are
 // reserved for the purpose, so there is nothing to tell the reader.
 // Consecutive-octet placeholders are NOT the same thing: those ranges are
-// really allocated, so they are reported at info instead of dropped.
-func TestNetworkScan_DocRangeDroppedButPlaceholderReported(t *testing.T) {
+// really allocated, so report_doc_placeholders can bring them back at info.
+// By default they are dropped too.
+func TestNetworkScan_DocRangeDroppedPlaceholderOptIn(t *testing.T) {
 	root := initRepoWithFiles(t, map[string]string{
 		"rfc.yaml":         "addr: 192.0.2.42\n",
 		"placeholder.yaml": "addr: 1.2.3.4\n",
 	})
 	fs, err := checkNetworkScan(context.Background(), root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fs) != 0 {
+		t.Fatalf("by default neither the doc-range nor the placeholder is reported, got: %+v", fs)
+	}
+	fs, err = checkNetworkScan(context.Background(), root, json.RawMessage(`{"report_doc_placeholders": true}`))
 	if err != nil {
 		t.Fatal(err)
 	}

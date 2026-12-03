@@ -93,6 +93,15 @@ type networkScanOptions struct {
 	// category on a 220-repository sweep (1,146 findings, none actionable).
 	// Turn it on for projects that run services directly on a public host.
 	ReportUnspecified *bool `json:"report_unspecified,omitempty"`
+
+	// ReportDocPlaceholders opts IN to doc-placeholder findings: sequential or
+	// repeated octets (1.2.3.4, 100.1.2.3, 2.2.2.2) and invented networks
+	// (1.2.3.0/24). Off by default: the gate itself classifies them as
+	// stand-ins, and on the author's own repositories they were examples in
+	// tests and docs every time. Unlike the RFC 5737 doc-ranges, which are
+	// always dropped, these ranges may really be allocated, so this knob
+	// brings them back for projects that want that double-check.
+	ReportDocPlaceholders *bool `json:"report_doc_placeholders,omitempty"`
 }
 
 func parseNetworkOptions(opts json.RawMessage) networkScanOptions {
@@ -122,7 +131,17 @@ func checkNetworkScan(ctx context.Context, root string, opts json.RawMessage) ([
 	scan := parseNetworkOptions(opts)
 	reportLoopback := scan.ReportLoopback != nil && *scan.ReportLoopback
 	reportUnspecified := scan.ReportUnspecified != nil && *scan.ReportUnspecified
-	out := []Finding{}
+	reportPlaceholders := scan.ReportDocPlaceholders != nil && *scan.ReportDocPlaceholders
+	// Test code is skipped under the same knob that already skips test FILES
+	// (*_test.rs, tests/, …) for every content gate: skip_default_fixture_paths.
+	skipTestCode := skipEnabled(scan.SkipDefaultFixturePaths)
+
+	type fileHit struct {
+		rel string
+		doc bool
+		networkHit
+	}
+	hits := []fileHit{}
 	for _, rel := range files {
 		if scan.shouldSkipContent(rel) || isVersionPinLockfile(rel) {
 			continue
@@ -172,11 +191,30 @@ func checkNetworkScan(ctx context.Context, root string, opts json.RawMessage) ([
 			continue
 		}
 
+		// Rust keeps unit tests in the source file, inside `#[cfg(test)]`
+		// modules. Their addresses are fixtures exactly like the ones in a
+		// tests/ file, which this gate already skips; on proxxx they were 122
+		// of 170 findings. Only the item the attribute applies to is skipped:
+		// code after its closing brace is scanned as usual.
+		var testLines []bool
+		if skipTestCode && strings.EqualFold(filepath.Ext(rel), ".rs") {
+			testLines = rustTestLines(data)
+		}
+
 		prose := isProseFile(rel)
+		doc := isNetworkDocFile(rel)
 		line := 1
 		start := 0
 		emit := func(content []byte, lineNum int) {
-			out = append(out, scanNetworkLine(rel, lineNum, content, reportLoopback, reportUnspecified, prose)...)
+			if lineNum < len(testLines) && testLines[lineNum] {
+				return
+			}
+			for _, h := range scanNetworkLineHits(rel, lineNum, content, reportLoopback, reportUnspecified, prose) {
+				if h.cat == "doc-placeholder" && !reportPlaceholders {
+					continue
+				}
+				hits = append(hits, fileHit{rel: rel, doc: doc, networkHit: h})
+			}
 		}
 		for i := 0; i < len(data); i++ {
 			if data[i] == '\n' {
@@ -189,7 +227,82 @@ func checkNetworkScan(ctx context.Context, root string, opts json.RawMessage) ([
 			emit(data[start:], line)
 		}
 	}
+
+	// A private or link-local address in documentation is usually an example
+	// (`10.0.0.10` in a config walkthrough, `169.254.0.0/16` explaining a
+	// filter). It is reported only when the same literal is ALSO in another
+	// file this gate scans: a second doc page, or a source / config file
+	// outside test code (where it is a default someone will deploy). Same
+	// literal means the same text as written: `10.0.0.1` matches `10.0.0.1`,
+	// not `10.0.0.0/8`.
+	filesOf := map[string]map[string]bool{}
+	for _, h := range hits {
+		if !docRuledCategory(h.cat) {
+			continue
+		}
+		if filesOf[h.text] == nil {
+			filesOf[h.text] = map[string]bool{}
+		}
+		filesOf[h.text][h.rel] = true
+	}
+	out := []Finding{}
+	for _, h := range hits {
+		if h.doc && docRuledCategory(h.cat) && len(filesOf[h.text]) < 2 {
+			continue
+		}
+		out = append(out, h.finding)
+	}
 	return out, nil
+}
+
+// docRuledCategory names the categories the documentation rule applies to:
+// addresses that cannot be reached from outside the network they belong to.
+// CGNAT (100.64.0.0/10) is a doc-range and never reported; loopback is
+// opt-in through report_loopback and, once opted in, reported everywhere.
+func docRuledCategory(cat string) bool {
+	return cat == "private" || cat == "link-local"
+}
+
+// docMarkupExtensions are the formats isNetworkDocFile counts as
+// documentation. Narrower than proseExtensions on purpose: a .txt file is as
+// often an inventory or a hosts list as it is prose.
+var docMarkupExtensions = map[string]bool{
+	".md": true, ".markdown": true, ".mdx": true,
+	".rst": true, ".adoc": true, ".asciidoc": true,
+}
+
+// isNetworkDocFile reports whether rel is documentation for the private-address
+// rule: a Markdown, reStructuredText or AsciiDoc file anywhere, or any file
+// under a directory named docs/.
+func isNetworkDocFile(rel string) bool {
+	if docMarkupExtensions[strings.ToLower(filepath.Ext(rel))] {
+		return true
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	for _, p := range parts[:len(parts)-1] {
+		if strings.EqualFold(p, "docs") {
+			return true
+		}
+	}
+	return false
+}
+
+// networkHit is one finding plus what the gate-level rules need to know about
+// it: the literal as written and its category.
+type networkHit struct {
+	finding Finding
+	text    string
+	cat     string
+}
+
+// scanNetworkLine is scanNetworkLineHits without the metadata.
+func scanNetworkLine(rel string, lineNum int, content []byte, reportLoopback, reportUnspecified, prose bool) []Finding {
+	hits := scanNetworkLineHits(rel, lineNum, content, reportLoopback, reportUnspecified, prose)
+	out := make([]Finding, 0, len(hits))
+	for _, h := range hits {
+		out = append(out, h.finding)
+	}
+	return out
 }
 
 // scanNetworkLine runs every regex against one line and turns matches into
@@ -199,9 +312,10 @@ func checkNetworkScan(ctx context.Context, root string, opts json.RawMessage) ([
 // Doc-range hits (RFC 5737/2544/6598, MCAST-TEST-NET) are suppressed: the
 // category itself means "intended for documentation/testing", so emitting a
 // finding only generates noise: the maintainer already declared this is
-// not a real address by picking that range.
-func scanNetworkLine(rel string, lineNum int, content []byte, reportLoopback, reportUnspecified, prose bool) []Finding {
-	out := []Finding{}
+// not a real address by picking that range. doc-placeholder hits ARE returned
+// here; checkNetworkScan drops them unless report_doc_placeholders is set.
+func scanNetworkLineHits(rel string, lineNum int, content []byte, reportLoopback, reportUnspecified, prose bool) []networkHit {
+	out := []networkHit{}
 	// Inline SVG geometry attributes carry packed decimal coordinates
 	// ("d=\"M8 0C3.58 0 0 3.58 0 8c0 3.54 …\"") in which `1.23.82.72` is
 	// three numbers, not an address. Blank the attribute values before any
@@ -236,7 +350,7 @@ func scanNetworkLine(rel string, lineNum int, content []byte, reportLoopback, re
 		if suppressed(cat) {
 			continue
 		}
-		out = append(out, networkFinding(rel, lineNum, "cidr", text, sev, cat))
+		out = append(out, networkHit{networkFinding(rel, lineNum, "cidr", text, sev, cat), text, cat})
 	}
 
 	for _, idx := range ipv4Re.FindAllIndex(content, -1) {
@@ -264,7 +378,7 @@ func scanNetworkLine(rel string, lineNum int, content []byte, reportLoopback, re
 		if suppressed(cat) {
 			continue
 		}
-		out = append(out, networkFinding(rel, lineNum, "ipv4", text, sev, cat))
+		out = append(out, networkHit{networkFinding(rel, lineNum, "ipv4", text, sev, cat), text, cat})
 	}
 
 	// An ASN written in prose ("| Cloudflare | ~19% | 310+ | AS13335 |",
@@ -281,12 +395,12 @@ func scanNetworkLine(rel string, lineNum int, content []byte, reportLoopback, re
 		if err != nil || num <= 0 {
 			continue
 		}
-		out = append(out, Finding{
+		out = append(out, networkHit{Finding{
 			Severity: SeverityInfo,
 			Title:    "Hardcoded ASN reference",
 			Message:  fmt.Sprintf("ASN %s referenced in %s:%d. Routing-policy literals are usually fine but worth knowing.", text, rel, lineNum),
 			FilePath: fmt.Sprintf("%s:%d:asn", rel, lineNum),
-		})
+		}, text, "asn"})
 	}
 	return out
 }
@@ -363,8 +477,8 @@ func classifyIPv4(ip net.IP) (string, string) {
 	// Its own category, NOT "doc-range": doc-range is dropped outright by
 	// scanNetworkLine, and unlike 192.0.2.0/24 these addresses are really
 	// allocated and routable: the author only conventionally treats them as
-	// fictional. Reporting at info says exactly that, and matches what the
-	// changelog promises.
+	// fictional. The gate drops them by default and reports them at info
+	// under report_doc_placeholders, which no option can do for doc-range.
 	if isSequentialOctets(ip) {
 		return SeverityInfo, "doc-placeholder"
 	}

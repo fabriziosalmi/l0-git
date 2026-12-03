@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -405,5 +407,167 @@ func TestClassifyIPv4_FilteringResolvers(t *testing.T) {
 		if _, cat := classifyIPv4(net.ParseIP(a)); cat != "public" {
 			t.Errorf("%s = %s, want public", a, cat)
 		}
+	}
+}
+
+// networkFindingsAt returns "file:line:rule" for every finding, sorted, so a
+// test can assert the exact set.
+func networkFindingsAt(t *testing.T, files map[string]string, opts string) []string {
+	t.Helper()
+	root := initRepoWithFiles(t, files)
+	var raw json.RawMessage
+	if opts != "" {
+		raw = json.RawMessage(opts)
+	}
+	fs, err := checkNetworkScan(context.Background(), root, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make([]string, 0, len(fs))
+	for _, f := range fs {
+		out = append(out, f.FilePath)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// A Rust unit-test module is test code: the address inside it is a fixture.
+// The same address after the module's closing brace is production code and
+// must be reported. Braces inside strings, char literals and comments must not
+// end the module early.
+func TestNetworkScan_RustCfgTestModuleSkipped(t *testing.T) {
+	src := strings.Join([]string{
+		`pub fn listen() -> &'static str { "0" }`, // 1
+		`#[cfg(test)]`,                             // 2
+		`mod tests {`,                              // 3
+		`    const PEER: &str = "10.0.0.7";`,       // 4
+		`    fn f() { let s = "}"; let c = '}'; }`, // 5
+		`    // a stray } in a comment`,            // 6
+		`    /* and { in /* a nested */ block */`,  // 7
+		`    const RAW: &str = r#"}"#;`,            // 8
+		`    const NET: &str = "192.168.50.0/24";`, // 9
+		`}`, // 10
+		`pub const DEFAULT_PEER: &str = "10.0.0.7";`, // 11
+		``,
+	}, "\n")
+	got := networkFindingsAt(t, map[string]string{"src/net.rs": src}, "")
+	want := []string{"src/net.rs:11:ipv4_private"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("want %v, got %v", want, got)
+	}
+	// skip_default_fixture_paths=false scans test code too, files and modules.
+	got = networkFindingsAt(t, map[string]string{"src/net.rs": src}, `{"skip_default_fixture_paths": false}`)
+	want = []string{"src/net.rs:11:ipv4_private", "src/net.rs:4:ipv4_private", "src/net.rs:9:cidr_private"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("with skip_default_fixture_paths=false: want %v, got %v", want, got)
+	}
+}
+
+// The attribute covers ONE item. A brace-less item ends at its `;`, so the
+// next line is production code; and a module whose closing brace is never
+// found is not skipped at all.
+func TestNetworkScan_RustCfgTestScopeIsTheItemOnly(t *testing.T) {
+	src := "#[cfg(test)]\nuse super::*;\nconst PEER: &str = \"10.0.0.8\";\n"
+	if got := networkFindingsAt(t, map[string]string{"src/a.rs": src}, ""); len(got) != 1 || got[0] != "src/a.rs:3:ipv4_private" {
+		t.Errorf("an address after a cfg(test) use statement is production code; got %v", got)
+	}
+	src = "#[cfg(test)]\nmod tests {\n    const PEER: &str = \"10.0.0.9\";\n"
+	if got := networkFindingsAt(t, map[string]string{"src/b.rs": src}, ""); len(got) != 1 || got[0] != "src/b.rs:3:ipv4_private" {
+		t.Errorf("an unclosed module must not hide its addresses; got %v", got)
+	}
+	// #[cfg(any(test, …))] also compiles into the product.
+	src = "#[cfg(any(test, feature = \"dev\"))]\nmod dev {\n    const PEER: &str = \"10.0.0.10\";\n}\n"
+	if got := networkFindingsAt(t, map[string]string{"src/c.rs": src}, ""); len(got) != 1 {
+		t.Errorf("cfg(any(test, …)) is not test-only code; got %v", got)
+	}
+	// #![cfg(test)] at the top of a module file makes the whole file test code.
+	src = "#![cfg(test)]\nuse super::*;\nconst PEER: &str = \"10.0.0.11\";\n"
+	if got := networkFindingsAt(t, map[string]string{"src/d.rs": src}, ""); len(got) != 0 {
+		t.Errorf("a file under #![cfg(test)] is test code; got %v", got)
+	}
+}
+
+func TestRustTestLines_Lexer(t *testing.T) {
+	src := strings.Join([]string{
+		`fn a() { let c = '{'; let l: &'static str = "{"; }`, // 1
+		`#[cfg(test)]`,               // 2
+		`mod t {`,                    // 3
+		`    let s = "a \" { b";`,    // 4
+		`    let e = '\'';`,          // 5
+		`    let u = '\u{7b}';`,      // 6
+		`    let r = br##"}"# }"##;`, // 7
+		`    let m = '中';`,           // 8
+		`}`,                          // 9
+		`fn b() {}`,                  // 10
+	}, "\n")
+	mask := rustTestLines([]byte(src))
+	for l := 1; l <= 10; l++ {
+		want := l >= 2 && l <= 9
+		if mask[l] != want {
+			t.Errorf("line %d: in test = %v, want %v", l, mask[l], want)
+		}
+	}
+}
+
+// doc-placeholder ranges are dropped unless report_doc_placeholders is set,
+// for both the host and the network form.
+func TestNetworkScan_DocPlaceholdersOptIn(t *testing.T) {
+	files := map[string]string{"conf.yaml": "peer: 1.2.3.4\nallow: 1.2.3.0/24\n"}
+	if got := networkFindingsAt(t, files, ""); len(got) != 0 {
+		t.Errorf("doc-placeholders must be dropped by default; got %v", got)
+	}
+	got := networkFindingsAt(t, files, `{"report_doc_placeholders": true}`)
+	want := []string{"conf.yaml:1:ipv4_doc-placeholder", "conf.yaml:2:cidr_doc-placeholder"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("with the opt-in: want %v, got %v", want, got)
+	}
+}
+
+// A private address in ONE documentation file is an example. The same literal
+// in a second doc file, or in a non-test source file (a default someone will
+// deploy), is reported everywhere it appears.
+func TestNetworkScan_PrivateAddressInDocsNeedsASecondFile(t *testing.T) {
+	cases := []struct {
+		name  string
+		files map[string]string
+		want  []string
+	}{
+		{"one doc file", map[string]string{
+			"README.md": "Point it at 10.0.0.10.\nSee 169.254.0.0/16.\n",
+		}, nil},
+		{"two doc files", map[string]string{
+			"README.md":       "Point it at 10.0.0.10.\n",
+			"docs/install.md": "Use 10.0.0.10 here too.\n",
+		}, []string{"README.md:1:ipv4_private", "docs/install.md:1:ipv4_private"}},
+		{"doc plus non-test source", map[string]string{
+			"README.md":   "Point it at 10.0.0.10.\n",
+			"src/main.rs": "const DEFAULT_HOST: &str = \"10.0.0.10\";\n",
+		}, []string{"README.md:1:ipv4_private", "src/main.rs:1:ipv4_private"}},
+		{"doc plus test code only", map[string]string{
+			"README.md":   "Point it at 10.0.0.10.\n",
+			"src/main.rs": "#[cfg(test)]\nmod tests {\n    const H: &str = \"10.0.0.10\";\n}\n",
+			"tests/it.rs": "const H: &str = \"10.0.0.10\";\n",
+		}, nil},
+		{"a docs/ file that is not markdown", map[string]string{
+			"docs/example.yaml": "host: 192.168.7.7\n",
+		}, nil},
+		{"a source file alone is still reported", map[string]string{
+			"config.yaml": "host: 192.168.7.7\n",
+		}, []string{"config.yaml:1:ipv4_private"}},
+		{"a public address in one doc is still reported", map[string]string{
+			"README.md": "Upstream is 93.184.216.34.\n",
+		}, []string{"README.md:1:ipv4_public"}},
+		{"same literal, not a containing range", map[string]string{
+			"README.md":   "Point it at 10.0.0.10.\n",
+			"config.yaml": "allow: 10.0.0.0/8\n",
+		}, []string{"config.yaml:1:cidr_private"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := networkFindingsAt(t, tc.files, "")
+			if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+				t.Errorf("want %v, got %v", tc.want, got)
+			}
+		})
 	}
 }
