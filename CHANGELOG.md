@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-03
+
 ### Added
 
 - **`secrets_scan` and `connection_strings` accept an inline directive in any tracked text file.** Same grammar as the Dockerfile, Compose, CSS and HTML directives (`l0git: ignore <rule_id>[, …] reason: …`), after `#`, `//`, `/* */`, `<!-- -->` or `--`, and the same `override_accepted` record (info with a reason, warning without). Stricter on purpose, because what it silences is a credential: it covers its own line when it ends a line of code, or the line directly below when it stands alone, never more; and it must name the rule (`*` does not apply). Before this, a credential URL in a Rust `#[cfg(test)]` fixture could only be silenced by excluding the whole source file.
