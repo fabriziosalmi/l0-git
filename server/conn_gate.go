@@ -427,10 +427,11 @@ func checkConnectionStrings(ctx context.Context, root string, opts json.RawMessa
 			continue
 		}
 
+		overrides := collectContentOverrides(data)
 		line := 1
 		start := 0
 		emit := func(content []byte, lineNum int) {
-			out = append(out, scanConnectionLine(rel, lineNum, content)...)
+			out = append(out, scanConnectionLineWithOverrides(rel, lineNum, content, overrides)...)
 		}
 		for i := 0; i < len(data); i++ {
 			if data[i] == '\n' {
@@ -450,6 +451,14 @@ func checkConnectionStrings(ctx context.Context, root string, opts json.RawMessa
 // a single byte range can only produce one finding, claimed by the first
 // matching pattern (which by ordering is the highest-severity one).
 func scanConnectionLine(rel string, lineNum int, content []byte) []Finding {
+	return scanConnectionLineWithOverrides(rel, lineNum, content, nil)
+}
+
+// scanConnectionLineWithOverrides is scanConnectionLine with the file's inline
+// directives applied: a finding whose rule a directive names is replaced by the
+// override_accepted record. The span stays claimed either way, so a silenced
+// creds_in_url is not re-reported as a lower-severity db_uri on the same bytes.
+func scanConnectionLineWithOverrides(rel string, lineNum int, content []byte, overrides *contentOverrides) []Finding {
 	out := []Finding{}
 	claimed := []claimedSpan{}
 	for _, p := range connectionPatterns {
@@ -500,6 +509,10 @@ func scanConnectionLine(rel string, lineNum int, content []byte) []Finding {
 				continue
 			}
 			claimed = append(claimed, claimedSpan{start, end})
+			if ov := overrides.lookup(lineNum, p.id); ov != nil {
+				out = append(out, contentOverrideFinding("connection_strings", rel, p.id, lineNum, ov))
+				continue
+			}
 			severity, advice := p.severity, p.advice
 			if p.id == "creds_in_url" && credsHostIsLocalOnly(text) {
 				severity = SeverityWarning

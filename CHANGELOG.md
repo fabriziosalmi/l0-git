@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **`secrets_scan` and `connection_strings` accept an inline directive in any tracked text file.** Same grammar as the Dockerfile, Compose, CSS and HTML directives (`l0git: ignore <rule_id>[, …] reason: …`), after `#`, `//`, `/* */`, `<!-- -->` or `--`, and the same `override_accepted` record (info with a reason, warning without). Stricter on purpose, because what it silences is a credential: it covers its own line when it ends a line of code, or the line directly below when it stands alone, never more; and it must name the rule (`*` does not apply). Before this, a credential URL in a Rust `#[cfg(test)]` fixture could only be silenced by excluding the whole source file.
+
+### Changed
+
+- `secrets_scan` `jwt`: the signature segment must be at least 43 characters, the shortest real one (HS256; ES256 is 86, RS256 342). An 11-character "signature" in a WAF test corpus was reported at error. Unsigned `alg: none` tokens (empty signature) are still not reported. Measured with 0.3.3 and this build back to back on four local repositories: the one JWT error in zion is gone, nothing else changed.
+
 ## [0.3.3] - 2026-10-15
 
 ### Added

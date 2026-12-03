@@ -39,7 +39,10 @@ The configuration file is a JSON object with three primary top-level fields:
 
 ## Inline Overrides
 
-For language-specific gates (Dockerfile, Compose, HTML, Markdown, CSS), you can use inline comments to ignore a rule for a specific line or block.
+For language-specific gates (Dockerfile, Compose, HTML, Markdown, CSS), you can use inline comments to ignore a rule for a specific line or block. The secrets and credential-URL gates accept the same directive in any file, for one line: see [below](#secrets-and-credential-urls-in-any-file).
+
+Every accepted directive leaves an `override_accepted` finding (info with a
+`reason:`, warning without one), so the exception stays visible.
 
 ### Dockerfile
 ```dockerfile
@@ -76,6 +79,43 @@ body {
   font-weight: 100;
 }
 ```
+
+### Secrets and credential URLs, in any file
+
+`secrets_scan` and `connection_strings` read every tracked text file, so their
+directive is accepted in any of these comment syntaxes: `#`, `//`, `/* … */`,
+`<!-- … -->`, `--`. The rule ids are the ones in each gate's table
+(`creds_in_url`, `jwt`, `aws_access_key`, …).
+
+```rust
+#[cfg(test)]
+mod tests {
+    // l0git: ignore creds_in_url reason: fixture for the test that such URLs are refused
+    const REFUSED: &str = "http://deploy:<pw>@backend.internal:8080";
+
+    const ALSO: &str = "ftp://deploy:<pw>@files.internal"; // l0git: ignore creds_in_url reason: same test
+}
+```
+
+```sql
+-- l0git: ignore creds_in_url reason: seed for the local test database
+INSERT INTO upstreams (url) VALUES ('postgres://app:<pw>@db.internal/app');
+```
+
+These two gates are deliberately stricter than the linters above, because what
+the directive silences is a credential:
+
+- **One line.** A directive at the end of a line covers that line. A directive
+  alone on its line covers the line directly below it. Nothing further: a blank
+  line in between, or a second credential two lines down, is still reported.
+- **Named rules only.** `l0git: ignore *` and a bare `l0git: ignore` silence
+  nothing here, so a credential added to the line later is still reported.
+- **Comment syntax only.** The directive must follow one of the openers above.
+  Formats without comments (plain JSON) cannot carry one: use `exclude_paths`
+  for the file, or fix the value.
+
+As everywhere, a directive with `reason:` leaves an info `override_accepted`
+finding, and one without a reason leaves a warning.
 
 ## Scan options
 
