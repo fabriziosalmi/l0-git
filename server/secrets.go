@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -46,9 +47,25 @@ var secretPatterns = []secretPattern{
 	// `"xoxb-1234567890-1234567890-"` literal both reported as leaked tokens.
 	{id: "slack_token", title: "Slack token", re: regexp.MustCompile(`xox[abprs]-[0-9]{10,13}-[0-9]{10,13}(?:-[0-9]{10,13})?-[A-Za-z0-9]{24,}`), minEntropy: 3.5},
 	{id: "stripe_live", title: "Stripe live secret key", re: regexp.MustCompile(`sk_live_[0-9A-Za-z]{24,}`), minEntropy: 3.5},
-	{id: "jwt", title: "JWT-like token", re: regexp.MustCompile(`eyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}`), minEntropy: 3.5},
+	// The signature segment must be at least jwtMinSignatureLen characters:
+	// see that constant. The header and payload floors are unchanged.
+	{id: "jwt", title: "JWT-like token", re: regexp.MustCompile(`eyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{` + strconv.Itoa(jwtMinSignatureLen) + `,}`), minEntropy: 3.5},
 	{id: "private_key_header", title: "Private key", re: regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`)},
 }
+
+// jwtMinSignatureLen is the shortest signature segment a signed JWT can have.
+// A JWS signature is base64url without padding, so its length follows from
+// the algorithm: HS256 (32 bytes) is 43 characters, ES256 86, RS256 342. HS256
+// is the shortest in use, so anything shorter was not produced by a signer.
+//
+// The floor used to be 10, and test data paid for it: a WAF corpus line
+// `Bearer eyJhbGciOi….eyJzdWIiOiIxIn0.abc-DEF_123` (an 11-character
+// "signature") was reported at error.
+//
+// An unsigned token (`alg: none`, empty third segment) does not match either,
+// as it did not before: it carries no signing key to rotate, and whatever its
+// payload holds is not a credential this gate can name.
+const jwtMinSignatureLen = 43
 
 // shannonEntropy returns the Shannon entropy in bits per character of s.
 // Returns 0 for strings shorter than 2 characters.
@@ -325,12 +342,19 @@ func checkSecretsScan(ctx context.Context, root string, opts json.RawMessage) ([
 		}
 
 		relForLookup := rel
+		overrides := collectContentOverrides(data)
 		line := 1
 		start := 0
 		emit := func(content []byte, lineNum int, following []byte) {
 			for _, p := range secretPatterns {
 				verdict := judgeSecretLine(p, content, relForLookup, following)
 				if verdict == verdictNone {
+					continue
+				}
+				// An inline directive naming this rule replaces the finding
+				// with the visible override_accepted record of why.
+				if ov := overrides.lookup(lineNum, p.id); ov != nil {
+					out = append(out, contentOverrideFinding("secrets_scan", rel, p.id, lineNum, ov))
 					continue
 				}
 				severity := SeverityError

@@ -89,7 +89,8 @@ func TestSecretsScan_PatternsFire(t *testing.T) {
 		{"google", "AIza" + highEntropyAlnum(35), "google_api_key"},
 		{"slack", "xoxb-2147483647-1357924680-" + highEntropyAlnum(24), "slack_token"},
 		{"stripe", "sk_live_" + highEntropyAlnum(30), "stripe_live"},
-		{"jwt", "eyJ" + highEntropyAlnum(12) + ".eyJ" + highEntropyAlnum(12) + "." + highEntropyAlnum(12), "jwt"},
+		// The signature must be at least 43 characters (HS256): see jwtMinSignatureLen.
+		{"jwt", "eyJ" + highEntropyAlnum(12) + ".eyJ" + highEntropyAlnum(12) + "." + highEntropyAlnum(43), "jwt"},
 		{"pem", "-----BEGIN RSA PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj", "private_key_header"},
 	}
 	ctx := context.Background()

@@ -25,7 +25,7 @@ Scans every git-tracked file for AWS/GitHub/OpenAI/Anthropic/Google/Slack/Stripe
 | Google API key | `AIza` + 35 chars |
 | Slack token | `xox[abprs]-` + the full numeric-segment shape |
 | Stripe live secret key | `sk_live_` + 24 or more chars |
-| JWT | three `base64url` segments, the first two starting `eyJ` |
+| JWT | three `base64url` segments, the first two starting `eyJ`, the signature at least 43 characters |
 | Private key | a `-----BEGIN … PRIVATE KEY-----` header |
 
 Every pattern except the private-key header also requires a **Shannon entropy of
@@ -47,6 +47,13 @@ being info instead of a warning.
 
 A tracked `.env` file is reported on its own, regardless of contents.
 
+A JWT signature is `base64url` without padding, so its length follows from the
+algorithm: HS256 is 43 characters, ES256 86, RS256 342. A shorter third segment
+was not produced by a signer and is not reported: that is typically test data
+such as `Bearer eyJhbGciOi….eyJzdWIiOiIxIn0.abc-DEF_123`. An unsigned token
+(`alg: none`, empty third segment) is not reported either: there is no signing
+key to rotate.
+
 ### Scope
 
 The gate enumerates files with `git ls-files`, so anything already ignored is
@@ -65,6 +72,22 @@ it from history. See [secrets_scan_history](/gates/secrets-scan-history).
 ```text
 .env is tracked in git. .env files typically hold secrets and shouldn't be committed. Move secrets to a vault and add .env to .gitignore.
 ```
+
+## One line
+
+A single occurrence that is not a secret, a test fixture inside a source file
+for example, takes an inline directive in the file's own comment syntax (`#`,
+`//`, `/* … */`, `<!-- … -->`, `--`), at the end of the line or alone on the
+line above it. The rule id must be named:
+
+```python
+# l0git: ignore jwt reason: signed with the throwaway key of the test suite
+TOKEN = load_fixture("token.txt")
+```
+
+The finding is replaced by an `override_accepted` record carrying the reason.
+See [Configuration](/guide/configuration#secrets-and-credential-urls-in-any-file)
+for the exact rules.
 
 ## Turning it off
 

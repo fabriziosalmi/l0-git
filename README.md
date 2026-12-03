@@ -169,6 +169,16 @@ an `override_accepted` finding so the exception stays visible:
 FROM node:latest
 ```
 
+`secrets_scan` and `connection_strings` take the same directive in any tracked
+text file, after `#`, `//`, `/* */`, `<!-- -->` or `--`, at the end of the line
+or alone on the line above it. The rule must be named (`*` does not silence a
+credential rule):
+
+```rust
+// l0git: ignore creds_in_url reason: fixture for the test that such URLs are refused
+let url = "http://deploy:<pw>@backend.internal:8080";
+```
+
 → [Configuration reference](https://fabriziosalmi.github.io/l0-git/guide/configuration)
 
 ## Development

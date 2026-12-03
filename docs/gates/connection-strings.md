@@ -123,6 +123,23 @@ This matters because a finding outlives the thing it reports: a copy of the
 password in the findings store would still be there after you removed it from
 the repository. Rotate the credential; the finding tells you where to look.
 
+## One line
+
+A credential URL that is there on purpose, the fixture of a test that asserts
+such URLs are refused for example, takes an inline directive in the file's own
+comment syntax (`#`, `//`, `/* … */`, `<!-- … -->`, `--`), at the end of the
+line or alone on the line above it. The rule id must be named:
+
+```rust
+// l0git: ignore creds_in_url reason: fixture for the test that such URLs are refused
+let url = "http://deploy:<pw>@backend.internal:8080";
+```
+
+The finding is replaced by an `override_accepted` record carrying the reason.
+The directive covers that one line; `*` does not apply. See
+[Configuration](/guide/configuration#secrets-and-credential-urls-in-any-file)
+for the exact rules.
+
 ## Turning it off
 
 Silence the gate for the whole project in `.l0git.json`:

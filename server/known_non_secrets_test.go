@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"strings"
 	"testing"
@@ -316,11 +317,14 @@ func TestSecretsScan_StripeTestKeyNotFlagged(t *testing.T) {
 // makeJWT assembles a syntactically valid token around the given claims JSON.
 // The signature is arbitrary high-entropy text: nothing here verifies it, and
 // the jwt.io recognition deliberately does not depend on it.
+// The signature is 32 bytes, as an HS256 one is (43 characters once encoded):
+// a shorter one is not a signature and secrets_scan no longer reports it.
 func makeJWT(claims string) string {
 	enc := base64.RawURLEncoding
+	sig := sha256.Sum256([]byte(claims))
 	return enc.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`)) + "." +
 		enc.EncodeToString([]byte(claims)) + "." +
-		"Xk9mQ2vR7tLp4Zw8Yb3Nc6Hd1Fj5Gs0AqTe"
+		enc.EncodeToString(sig[:])
 }
 
 // Editing any claim in the jwt.io debugger re-signs the token, so exact-string
