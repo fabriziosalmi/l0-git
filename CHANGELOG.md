@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **`dockerfile_lint` no longer reports `from_untagged` on `FROM scratch` or on a lone variable reference.** `scratch` is Docker's reserved empty base image and cannot carry a tag (`FROM scratch AS api` in a multi-stage file fired before). Docker matches it case-sensitively, so `FROM SCRATCH` is still reported. `FROM ${BASE}` and `FROM $BASE` take their tag from an `ARG` that is not resolved here, so they are skipped too; a variable inside a longer reference (`${REG}/node`) is still checked. References to an earlier stage and digest pins were already exempt and are unchanged.
+
 ## [0.4.1] - 2026-12-04
 
 ### Changed
