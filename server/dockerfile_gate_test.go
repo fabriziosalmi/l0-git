@@ -312,3 +312,39 @@ func TestDockerfile_UserRoot_InChildOfNonRootStage(t *testing.T) {
 		t.Error("USER root in a child stage must still fire user_root")
 	}
 }
+
+// Table-driven: which FROM forms fire from_untagged. `scratch` is Docker's
+// reserved empty image and cannot carry a tag; a stage name, a lone variable
+// reference and a digest pin are not untagged registry images either. Docker
+// matches `scratch` case-sensitively (buildkit compares BaseName to "scratch"),
+// so `SCRATCH` is an ordinary image name and stays reported.
+func TestDockerfile_FromUntaggedForms(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want bool
+	}{
+		{"scratch", "FROM scratch\n", false},
+		{"scratch with stage", "FROM scratch AS api\n", false},
+		{"scratch with platform", "FROM --platform=linux/amd64 scratch\n", false},
+		{"uppercase SCRATCH is not the reserved image", "FROM SCRATCH\n", true},
+		{"scratch lookalike", "FROM scratchy\n", true},
+		{"untagged image", "FROM ubuntu\n", true},
+		{"untagged image with stage", "FROM ubuntu AS x\n", true},
+		{"earlier stage", "FROM node:20 AS builder\nFROM builder\n", false},
+		{"unknown stage name", "FROM builder\n", true},
+		{"braced variable", "ARG BASE=node:20\nFROM ${BASE}\n", false},
+		{"bare variable", "ARG BASE=node:20\nFROM $BASE\n", false},
+		{"variable inside a path stays reported", "ARG REG\nFROM ${REG}/node\n", true},
+		{"digest pin", "FROM node@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n", false},
+		{"tagged", "FROM node:20\n", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := findFindingByRule(runRules(t, c.src), "from_untagged") != nil
+			if got != c.want {
+				t.Errorf("from_untagged fired = %v, want %v for %q", got, c.want, c.src)
+			}
+		})
+	}
+}

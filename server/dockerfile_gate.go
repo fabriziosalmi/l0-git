@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -94,6 +95,9 @@ func stageAliases(instrs []dockerfileInstr) map[string]bool {
 	return aliases
 }
 
+// fromVarRef matches an image reference that is a single variable and nothing else.
+var fromVarRef = regexp.MustCompile(`^\$(\{[^}]*\}|[A-Za-z_][A-Za-z0-9_]*)$`)
+
 func checkFromUntagged(instrs []dockerfileInstr) []dockerfileViolation {
 	out := []dockerfileViolation{}
 	aliases := stageAliases(instrs)
@@ -110,6 +114,18 @@ func checkFromUntagged(instrs []dockerfileInstr) []dockerfileViolation {
 		// internal alias, not a registry image: it cannot be tagged. The
 		// single most common multi-stage idiom; flagging it is a pure FP.
 		if aliases[strings.ToLower(image)] {
+			continue
+		}
+		// `scratch` is Docker's reserved empty base image: it has no tag and
+		// cannot have one. Docker matches it case-sensitively, so only the
+		// lowercase form is exempt.
+		if image == "scratch" {
+			continue
+		}
+		// A lone variable reference (`FROM ${BASE}`, `FROM $BASE`) takes its
+		// tag from an ARG that is not resolved here; leave it alone. A
+		// variable inside a longer reference (`${REG}/node`) is still checked.
+		if fromVarRef.MatchString(image) {
 			continue
 		}
 		// Strip platform prefix variants like "--platform=linux/amd64".
