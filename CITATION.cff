@@ -1,0 +1,24 @@
+cff-version: 1.2.0
+type: software
+message: "If you use l0-git in research, benchmarks, or production documentation, please cite it as below."
+title: "l0-git"
+abstract: "Deterministic project-hygiene quality gates for the open workspace (cli + MCP + VSCode extension)"
+authors:
+  - family-names: "Salmi"
+    given-names: "Fabrizio"
+    alias: "fabriziosalmi"
+repository-code: "https://github.com/fabriziosalmi/l0-git"
+url: "https://github.com/fabriziosalmi/l0-git"
+license: "MIT"
+version: "0.4.2"
+date-released: "2026-12-04"
+keywords:
+  - "git"
+  - "cli"
+  - "developer-tools"
+  - "mcp"
+  - "quality-gates"
+  - "go"
+  - "artificial-intelligence"
+  - "llm"
+  - "open-source"
