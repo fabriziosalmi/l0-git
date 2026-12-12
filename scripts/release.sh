@@ -19,9 +19,10 @@
 #   4. Rotate the CHANGELOG `[Unreleased]` section to `[X.Y.Z] - YYYY-MM-DD`
 #      (only if a non-empty `[Unreleased]` section exists, otherwise inserts a
 #      bare new section so the format stays consistent)
-#   5. Commit `chore(release): vX.Y.Z`
-#   6. Create an annotated tag `vX.Y.Z`
-#   7. Push `main` and the tag: triggers `.github/workflows/release.yml`
+#   5. Move CITATION.cff to the new version and the day of its CHANGELOG section
+#   6. Commit `chore(release): vX.Y.Z`
+#   7. Create an annotated tag `vX.Y.Z`
+#   8. Push `main` and the tag: triggers `.github/workflows/release.yml`
 #      which publishes the GitHub Release with cross-arch binaries + .vsix.
 #
 # Designed to be safe: every destructive step (commit, tag, push) is gated by a
@@ -150,6 +151,7 @@ if [ "$ASSUME_YES" -ne 1 ] && [ "$DRY_RUN" -ne 1 ]; then
   echo "${BLD}About to:${RST}"
   echo "  • bump extension/package.json + package-lock.json to $NEW"
   echo "  • rotate CHANGELOG [Unreleased] → [$NEW] - $(date +%F)"
+  echo "  • move CITATION.cff to $NEW"
   echo "  • commit + create annotated tag $TAG"
   echo "  • push main + $TAG to origin (triggers release.yml on GitHub)"
   echo ""
@@ -219,21 +221,25 @@ else
   warn "CHANGELOG.md has no [Unreleased] section: skipping rotation"
 fi
 
-# ── 3. commit ────────────────────────────────────────────────────────────────
+# ── 3. citation ──────────────────────────────────────────────────────────────
+step "Moving CITATION.cff"
+run "node scripts/sync-citation.mjs"
+
+# ── 4. commit ────────────────────────────────────────────────────────────────
 step "Creating release commit"
-run "git add extension/package.json extension/package-lock.json CHANGELOG.md"
+run "git add extension/package.json extension/package-lock.json CHANGELOG.md CITATION.cff"
 run "git commit -m 'chore(release): $TAG'"
 
-# ── 4. tag ───────────────────────────────────────────────────────────────────
+# ── 5. tag ───────────────────────────────────────────────────────────────────
 step "Tagging $TAG"
 run "git tag -a '$TAG' -m '$TAG'"
 
-# ── 5. push ──────────────────────────────────────────────────────────────────
+# ── 6. push ──────────────────────────────────────────────────────────────────
 step "Pushing main + $TAG to origin"
 run "git push origin main"
 run "git push origin '$TAG'"
 
-# ── 6. summary ───────────────────────────────────────────────────────────────
+# ── 7. summary ───────────────────────────────────────────────────────────────
 echo ""
 ok "Released $TAG"
 info "GitHub release workflow should now be running:"
