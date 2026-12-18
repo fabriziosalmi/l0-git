@@ -403,6 +403,9 @@ type CheckResult struct {
 	GatesIgnored []string  `json:"gates_ignored,omitempty"`
 	Findings     []Finding `json:"findings"`
 	ConfigError  string    `json:"config_error,omitempty"`
+	// ConfigFile is the configuration file that was read, also when it was
+	// not valid. Empty when there is none.
+	ConfigFile string `json:"config_file,omitempty"`
 }
 
 // RunChecks runs every registered gate (or only gateID if non-empty) against
@@ -431,11 +434,12 @@ func RunChecks(ctx context.Context, store *Store, projectRoot, gateID string) (*
 	}
 
 	cfg, cfgErr := loadProjectConfig(abs)
+	configFile, _ := projectConfigPath(abs)
 	if errors.Is(cfgErr, ErrNoConfig) {
-		cfg, cfgErr = nil, nil
+		cfg, cfgErr, configFile = nil, nil, ""
 	}
 
-	out := &CheckResult{Project: abs, GatesRun: []string{}, Findings: []Finding{}}
+	out := &CheckResult{Project: abs, GatesRun: []string{}, Findings: []Finding{}, ConfigFile: configFile}
 	var skippedNoGit []string
 	var configProblems []string
 	if cfgErr != nil {
