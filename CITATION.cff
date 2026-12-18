@@ -10,8 +10,8 @@ authors:
 repository-code: "https://github.com/fabriziosalmi/l0-git"
 url: "https://github.com/fabriziosalmi/l0-git"
 license: "MIT"
-version: "0.4.2"
-date-released: "2026-12-04"
+version: "0.4.3"
+date-released: "2026-12-18"
 keywords:
   - "git"
   - "cli"
