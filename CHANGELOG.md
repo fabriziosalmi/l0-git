@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **`LGIT_CONFIG` names the configuration that `lgit check` reads, in place of the project's own `.l0git.json`, and the report says which file was read in `config_file`.** A caller that judges a change with the configuration of another revision sets it: `fab gate` passes the one of the main branch, so a branch cannot turn off the checks that judge it, the secrets scan included. A file named by `LGIT_CONFIG` that does not exist is a configuration error, not "no configuration".
+
 ## [0.4.2] - 2026-12-04
 
 ### Fixed

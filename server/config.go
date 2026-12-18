@@ -41,12 +41,30 @@ const projectConfigFilename = ".l0git.json"
 // treat this as "use defaults", not as a real error.
 var ErrNoConfig = errors.New("no .l0git.json")
 
+// configEnv names a file read in place of <project>/.l0git.json. A caller that
+// judges a change with the configuration of another revision sets it: fab gate
+// passes the one of the main branch, so that a branch cannot turn off the
+// checks that judge it.
+const configEnv = "LGIT_CONFIG"
+
+// projectConfigPath returns the configuration file of root, and whether it was
+// named by LGIT_CONFIG.
+func projectConfigPath(root string) (string, bool) {
+	if p := os.Getenv(configEnv); p != "" {
+		return p, true
+	}
+	return filepath.Join(root, projectConfigFilename), false
+}
+
 func loadProjectConfig(root string) (*ProjectConfig, error) {
-	path := filepath.Join(root, projectConfigFilename)
+	path, named := projectConfigPath(root)
 	data, err := os.ReadFile(path)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if os.IsNotExist(err) && !named {
 			return nil, ErrNoConfig
+		}
+		if named {
+			return nil, fmt.Errorf("read %s=%s: %w", configEnv, path, err)
 		}
 		return nil, fmt.Errorf("read %s: %w", projectConfigFilename, err)
 	}
