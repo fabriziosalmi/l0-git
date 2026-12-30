@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-30
+
 ### Fixed
 
 - **`network_scan` no longer reports as a public address what is not one, and `tests_present` and every content gate recognise three more test-file conventions.** Measured on 2026-12-29 on the same 123 public repositories, the previous build (0.4.2) and this one back to back with separate stores: warnings 255 to 181 (network_scan 122 to 50), 0 added; 16 findings moved from warning to info (resolvers and published service addresses), none the other way. The classes, each from a real file and each paired in `fp_classes_2026_12_test.go` with what it must not silence:
