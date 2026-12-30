@@ -543,7 +543,7 @@ func isDefaultBackupPath(rel string) bool {
 // SkipDefaultFixturePaths enabled.
 func isDefaultFixturePath(rel string) bool {
 	base := filepath.Base(rel)
-	if looksLikeTestFile(base) || base == "conftest.py" {
+	if looksLikeTestFile(base) || base == "conftest.py" || isFixtureBasename(base) {
 		return true
 	}
 	parts := strings.Split(filepath.ToSlash(rel), "/")
@@ -553,6 +553,23 @@ func isDefaultFixturePath(rel string) bool {
 			return true
 		}
 		if isCamelCaseTestDir(parts[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+// isFixtureBasename recognises a fixture file outside a fixtures/ directory:
+// `fixtures.ts`, `demo-fixture.json`, `api_fixtures.py`. The stem (the name
+// before its first dot) must BE the word or end in it after `-` or `_`, so
+// `prefixture.go` or `fixturesmith.md` are left alone.
+func isFixtureBasename(base string) bool {
+	stem := strings.ToLower(base)
+	if i := strings.IndexByte(stem, '.'); i > 0 {
+		stem = stem[:i]
+	}
+	for _, w := range []string{"fixture", "fixtures"} {
+		if stem == w || strings.HasSuffix(stem, "-"+w) || strings.HasSuffix(stem, "_"+w) {
 			return true
 		}
 	}

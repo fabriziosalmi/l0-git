@@ -65,7 +65,15 @@ func looksLikeTestFile(name string) bool {
 		strings.HasSuffix(low, ".spec.js") || strings.HasSuffix(low, ".spec.jsx") ||
 		strings.HasSuffix(low, ".spec.mjs") || strings.HasSuffix(low, ".spec.cjs"):
 		return true
-	case strings.HasSuffix(low, "_test.rs"):
+	case strings.HasSuffix(low, "_test.rs") || strings.HasSuffix(low, "_tests.rs") || low == "tests.rs":
+		// `foo_tests.rs` / `tests.rs`: the sibling file a `#[cfg(test)] mod tests;`
+		// (or `#[path = "foo_tests.rs"]`) loads. zion and secure-dns-manager keep
+		// their unit tests that way.
+		return true
+	case strings.HasSuffix(low, "_test.js") || strings.HasSuffix(low, "_test.mjs") ||
+		strings.HasSuffix(low, "_test.cjs") || strings.HasSuffix(low, "_test.ts"):
+		// Deno's convention (`foo_test.ts`) and a common one for node:test
+		// (fabgpt-faq's `tools_test.mjs`).
 		return true
 	case strings.HasSuffix(low, "test.java") || strings.HasSuffix(low, "tests.java"):
 		return true
