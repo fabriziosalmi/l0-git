@@ -157,7 +157,7 @@ func TestNetworkScan_ImageTagIsAVersion(t *testing.T) {
 func TestNetworkScan_MoreResolversAndPublishedServiceAddresses(t *testing.T) {
 	for line, cat := range map[string]string{
 		`    "156.154.70.1"`:                        "ipv4_public-resolver",
-		`    "91.239.100.100"`:                      "ipv4_public-resolver",
+		`    "216.146.35.35"`:                       "ipv4_public-resolver",
 		`8.26.56.26,8.20.247.20`:                    "ipv4_public-resolver",
 		`let root_hint = address("198.41.0.4:53");`: "ipv4_well-known-service",
 		`_CLOUD_INTERNAL = frozenset({ipaddress.ip_address("168.63.129.16")})`: "ipv4_well-known-service",
@@ -173,8 +173,8 @@ func TestNetworkScan_MoreResolversAndPublishedServiceAddresses(t *testing.T) {
 			t.Errorf("%q must still be listed as info/%s", line, cat)
 		}
 	}
-	// Resolvers that were shut down stay warnings: naming one is a defect.
-	assertWarns(t, "x.sh", `    "199.85.126.20"`, `    "216.146.35.35"`)
+	// Resolvers that no longer answer stay warnings: naming one is a defect.
+	assertWarns(t, "x.sh", `    "199.85.126.20"`, `    "64.6.64.6"`, `    "91.239.100.100"`, `    "198.101.242.72"`)
 }
 
 // zion's src/vary_tests.rs and secure-dns-manager's recursive_tests.rs are the

@@ -767,7 +767,6 @@ var publicResolvers = map[string]bool{
 	"94.140.14.140": true, "94.140.14.141": true, // AdGuard non-filtering
 	"76.76.2.0": true, "76.76.10.0": true, // ControlD
 	"185.228.168.9": true, "185.228.169.9": true, // CleanBrowsing
-	"64.6.64.6": true, "64.6.65.6": true, // Verisign
 	"4.2.2.1": true, "4.2.2.2": true, // Level3
 	"77.88.8.8": true, "77.88.8.1": true, // Yandex
 	// Chinese public resolvers. Repeated-octet addresses, so without an entry
@@ -781,15 +780,17 @@ var publicResolvers = map[string]bool{
 	"156.154.70.1": true, "156.154.71.1": true, // Neustar / Vercara UltraDNS Public
 	"8.26.56.26": true, "8.20.247.20": true, // Comodo Secure DNS
 	"195.46.39.39": true, "195.46.39.40": true, // SafeDNS
-	"91.239.100.100": true, "89.233.43.71": true, // UncensoredDNS
-	"198.101.242.72": true, "23.253.163.53": true, // Alternate DNS
+	"216.146.35.35": true, "216.146.36.36": true, // Oracle Dyn (dns-global-recursive)
+	// Deliberately absent: resolvers that no longer answer, so a project still
+	// naming one has a real defect and the warning is the right finding. On
+	// 2026-12-30 none of these returned an A record over UDP or TCP from two
+	// networks: Norton ConnectSafe (199.85.126.0/24, closed in 2018), Verisign
+	// (64.6.64.6, 64.6.65.6), UncensoredDNS (91.239.100.100, 89.233.43.71) and
+	// Alternate DNS (198.101.242.72, 23.253.163.53).
 }
 
 // wellKnownServices are addresses their operator publishes as fixed, which a
 // project names on purpose. Not resolvers, so not in publicResolvers.
-// Deliberately absent: Norton ConnectSafe (199.85.126.0/24) and Dyn
-// (216.146.35.35) were shut down, so a project still naming them has a real
-// defect, and the warning is the right finding.
 var wellKnownServices = map[string]bool{
 	// The 13 root servers (IANA root hints, named.root). b.root moved to
 	// 170.247.170.2 in 2023 and kept answering on the old address.

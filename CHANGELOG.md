@@ -16,7 +16,7 @@ All notable changes to this project are documented here. The format is based on
   - X.500/X.509 object identifiers `2.5.4.N`, `2.5.29.N` and the RFC 8410 curves `1.3.101.110`-`113`;
   - `RFC 5280, 4.1.2.5` and the second end of a section range, `§§6.2.1–6.2.1.1` (the octets must still be small);
   - an image tag, `clickhouse/clickhouse-server:26.12.6.9`;
-  - five more public resolver pairs (UltraDNS, Comodo, SafeDNS, UncensoredDNS, Alternate DNS) and a new `well-known-service` info category: the 13 root servers, the Google, YouTube and Bing SafeSearch VIPs, Azure's WireServer. Norton ConnectSafe and Dyn are left out on purpose: they were shut down, so naming one still warns.
+  - four more public resolver pairs (UltraDNS, Comodo, SafeDNS, Oracle Dyn) and a new `well-known-service` info category: the 13 root servers, the Google, YouTube and Bing SafeSearch VIPs, Azure's WireServer. Resolvers that no longer answer are left out on purpose, so naming one still warns: Norton ConnectSafe, UncensoredDNS, Alternate DNS, and Verisign, which is removed from the table (none returned an A record over UDP or TCP from two networks on 2026-12-30).
 - **Test files: `*_tests.rs` / `tests.rs` (the sibling of a `#[cfg(test)] mod tests;`), `*_test.{js,mjs,cjs,ts}` (Deno, node:test) and a `fixture`/`fixtures` basename (`fixtures.ts`, `demo-fixture.json`) are test material** for `tests_present` and, under `skip_default_fixture_paths`, for every content gate. The two warnings this removed from `connection_strings` were the redactor test corpus of fabgpt-faq and an `example.com` demo zone.
 
 ## [0.4.3] - 2026-12-18
