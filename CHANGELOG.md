@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **`network_scan` no longer reports as a public address what is not one, and `tests_present` and every content gate recognise three more test-file conventions.** Measured on 2026-12-29 on the same 123 public repositories, the previous build (0.4.2) and this one back to back with separate stores: warnings 255 to 181 (network_scan 122 to 50), 0 added; 16 findings moved from warning to info (resolvers and published service addresses), none the other way. The classes, each from a real file and each paired in `fp_classes_2026_12_test.go` with what it must not silence:
+  - the tail of a longer dotted number, `42.134.72.206.61.3.1.7` (an OID as DER arcs), mirror of the existing fifth-component rule;
+  - reverse-DNS names: `33.2.0.192.in-addr.arpa` is classified as 192.0.2.33 (here a documentation address, so dropped); `5.0.20.10.in-addr.arpa` as 10.20.0.5, private; an `ip6.arpa` name is nibbles and never an IPv4 address. A reversed public address still warns;
+  - `N.0.0.127`, the reversed 127.0.0.N a DNSBL is queried with (RFC 5782 section 5), is loopback;
+  - SVG path data inside a string, outside a `d="..."` attribute, recognised by a number glued to a negative fraction (`7-.21`) at least twice on the line; an address quoted alone on such a line still warns;
+  - X.500/X.509 object identifiers `2.5.4.N`, `2.5.29.N` and the RFC 8410 curves `1.3.101.110`-`113`;
+  - `RFC 5280, 4.1.2.5` and the second end of a section range, `§§6.2.1–6.2.1.1` (the octets must still be small);
+  - an image tag, `clickhouse/clickhouse-server:26.12.6.9`;
+  - four more public resolver pairs (UltraDNS, Comodo, SafeDNS, Oracle Dyn) and a new `well-known-service` info category: the 13 root servers, the Google, YouTube and Bing SafeSearch VIPs, Azure's WireServer. Resolvers that no longer answer are left out on purpose, so naming one still warns: Norton ConnectSafe, UncensoredDNS, Alternate DNS, and Verisign, which is removed from the table (none returned an A record over UDP or TCP from two networks on 2026-12-30).
+- **Test files: `*_tests.rs` / `tests.rs` (the sibling of a `#[cfg(test)] mod tests;`), `*_test.{js,mjs,cjs,ts}` (Deno, node:test) and a `fixture`/`fixtures` basename (`fixtures.ts`, `demo-fixture.json`) are test material** for `tests_present` and, under `skip_default_fixture_paths`, for every content gate. The two warnings this removed from `connection_strings` were the redactor test corpus of fabgpt-faq and an `example.com` demo zone.
+
 ## [0.4.3] - 2026-12-18
 
 ### Added

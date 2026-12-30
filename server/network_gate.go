@@ -322,6 +322,11 @@ func scanNetworkLineHits(rel string, lineNum int, content []byte, reportLoopback
 	// regex runs: this was, by a wide margin, the single largest source of
 	// false "public IPv4" warnings across real repositories.
 	content = stripSvgGeometry(content)
+	// The same packed geometry also travels outside an attribute: a path built
+	// in a Python or JS string (audiolibri's generate_pages.py writes
+	// `'… .67-.21 2.2.82.64-.18 …'`). Its signature is a number glued to a
+	// negative fraction, `7-.21`, which no address, version or date contains.
+	packedPath := len(packedPathRe.FindAllIndex(content, 3)) >= 2
 	cidrSpans := map[string]bool{}
 	// suppressed reports whether a classified category should be dropped:
 	// doc-ranges are always noise, and loopback is opt-in.
@@ -370,9 +375,26 @@ func scanNetworkLineHits(rel string, lineNum int, content []byte, reportLoopback
 		if looksLikeSectionNumber(content, idx[0], idx[1]) {
 			continue
 		}
+		if packedPath && !quotedAlone(content, idx[0], idx[1]) {
+			continue
+		}
 		ip := net.ParseIP(text)
 		if ip == nil || ip.To4() == nil {
 			continue
+		}
+		// An object identifier of the X.500 / X.509 arcs is four small
+		// numbers too: `"2.5.4.6": "countryName"` in every certificate parser.
+		if isWellKnownOID(ip) {
+			continue
+		}
+		// A reverse-DNS name spells its address backwards:
+		// `33.2.0.192.in-addr.arpa` is 192.0.2.33. Classify the address it
+		// names; an ip6.arpa name is nibbles, not an IPv4 address at all.
+		switch reverseZoneAfter(content, idx[1]) {
+		case "ip6":
+			continue
+		case "in-addr":
+			ip = reverseIPv4(ip)
 		}
 		sev, cat := classifyIPv4(ip)
 		if suppressed(cat) {
@@ -452,6 +474,13 @@ func classifyIPv4(ip net.IP) (string, string) {
 	if ip.IsLoopback() {
 		return SeverityInfo, "loopback"
 	}
+	// N.0.0.127 is 127.0.0.N reversed: the name a DNSBL is queried with
+	// (RFC 5782 section 5: every list answers for 127.0.0.2 and never for
+	// 127.0.0.1, so a self-test asks for `2.0.0.127.<zone>`). certmate keeps
+	// both as constants. A loopback address, read the way the protocol writes it.
+	if v4 := ip.To4(); v4 != nil && v4[3] == 127 && v4[1] == 0 && v4[2] == 0 && v4[0] != 0 {
+		return SeverityInfo, "loopback"
+	}
 	if ip.IsUnspecified() {
 		return SeverityInfo, "unspecified"
 	}
@@ -487,6 +516,9 @@ func classifyIPv4(ip net.IP) (string, string) {
 	// accidentally pinned itself to". Worth seeing, never worth a warning.
 	if publicResolvers[ip.String()] {
 		return SeverityInfo, "public-resolver"
+	}
+	if wellKnownServices[ip.String()] {
+		return SeverityInfo, "well-known-service"
 	}
 	// Checked AFTER the resolvers on purpose: 1.1.1.1, 8.8.8.8, 9.9.9.9 and
 	// 4.2.2.2 are repeated-octet addresses too, and they are real resolvers,
@@ -608,6 +640,8 @@ func networkAdvice(category string) string {
 		return "0.0.0.0 / similar: review the surrounding bind/listen logic."
 	case "public-resolver":
 		return "Well-known public DNS resolver: an intentional constant, not accidental infrastructure coupling."
+	case "well-known-service":
+		return "Address a provider documents as fixed (a DNS root server, a SafeSearch VIP, Azure's WireServer): an intentional constant."
 	case "doc-placeholder":
 		return "Octets in a run or all alike (1.2.3.4, 100.1.2.3, 2.2.2.2) are the conventional stand-in, but the range may really be allocated, so double-check it is an example."
 	case "broadcast":
@@ -674,7 +708,11 @@ var versionContextRe = regexp.MustCompile(`(?:version|revision|build|release)\s*
 	`|[a-z0-9_)\]]\s*[=~^<>!]=\s*$` +
 	`|[^./a-z0-9][a-z][a-z0-9_.-]*/$` +
 	`|[\s"'(\[,=:]v$` +
-	`|^v$`)
+	`|^v$` +
+	// an image reference's tag: `clickhouse/clickhouse-server:26.12.6.9`.
+	// The repository part must hold a `/` and no `//` or `@`, so
+	// `http://host:` and `user@host:` never qualify.
+	`|(?:^|[\s"'(=])[a-z0-9][a-z0-9_.-]*(?:/[a-z0-9][a-z0-9_.-]*)+:$`)
 
 // versionLookback is how far behind a match we inspect for version context.
 // Long enough for `"software_version": "` and short enough that unrelated
@@ -702,6 +740,13 @@ func looksLikeVersionLiteral(content []byte, start, end int) bool {
 	if end+1 < len(content) && content[end] == '.' && content[end+1] >= '0' && content[end+1] <= '9' {
 		return true
 	}
+	// …and the same run seen from its tail: after `42.134.72.206` was skipped
+	// for its fifth component, the regex starts again at `61.3.1.7` (an OID
+	// written as DER arcs in fabgpt-faq). A digit and a dot before the match
+	// mean it is the end of a longer number, never a host.
+	if start >= 2 && content[start-1] == '.' && content[start-2] >= '0' && content[start-2] <= '9' {
+		return true
+	}
 	return false
 }
 
@@ -722,7 +767,6 @@ var publicResolvers = map[string]bool{
 	"94.140.14.140": true, "94.140.14.141": true, // AdGuard non-filtering
 	"76.76.2.0": true, "76.76.10.0": true, // ControlD
 	"185.228.168.9": true, "185.228.169.9": true, // CleanBrowsing
-	"64.6.64.6": true, "64.6.65.6": true, // Verisign
 	"4.2.2.1": true, "4.2.2.2": true, // Level3
 	"77.88.8.8": true, "77.88.8.1": true, // Yandex
 	// Chinese public resolvers. Repeated-octet addresses, so without an entry
@@ -731,6 +775,36 @@ var publicResolvers = map[string]bool{
 	"223.5.5.5": true, "223.6.6.6": true, // AliDNS
 	"119.29.29.29": true, // DNSPod
 	"180.76.76.76": true, // Baidu
+	// Found in the propagation checkers of the author's repositories (linux,
+	// fqdn-model), each labelled there as a public resolver.
+	"156.154.70.1": true, "156.154.71.1": true, // Neustar / Vercara UltraDNS Public
+	"8.26.56.26": true, "8.20.247.20": true, // Comodo Secure DNS
+	"195.46.39.39": true, "195.46.39.40": true, // SafeDNS
+	"216.146.35.35": true, "216.146.36.36": true, // Oracle Dyn (dns-global-recursive)
+	// Deliberately absent: resolvers that no longer answer, so a project still
+	// naming one has a real defect and the warning is the right finding. On
+	// 2026-12-30 none of these returned an A record over UDP or TCP from two
+	// networks: Norton ConnectSafe (199.85.126.0/24, closed in 2018), Verisign
+	// (64.6.64.6, 64.6.65.6), UncensoredDNS (91.239.100.100, 89.233.43.71) and
+	// Alternate DNS (198.101.242.72, 23.253.163.53).
+}
+
+// wellKnownServices are addresses their operator publishes as fixed, which a
+// project names on purpose. Not resolvers, so not in publicResolvers.
+var wellKnownServices = map[string]bool{
+	// The 13 root servers (IANA root hints, named.root). b.root moved to
+	// 170.247.170.2 in 2023 and kept answering on the old address.
+	"198.41.0.4": true, "170.247.170.2": true, "199.9.14.201": true, "192.33.4.12": true,
+	"199.7.91.13": true, "192.203.230.10": true, "192.5.5.241": true, "192.112.36.4": true,
+	"198.97.190.53": true, "192.36.148.17": true, "192.58.128.30": true, "193.0.14.129": true,
+	"199.7.83.42": true, "202.12.27.33": true,
+	// SafeSearch VIPs a filtering resolver answers with: forcesafesearch.google.com
+	// and restrict.youtube.com (216.239.38.120), restrictmoderate.youtube.com
+	// (216.239.38.119), strict.bing.com (204.79.197.220).
+	"216.239.38.120": true, "216.239.38.119": true, "204.79.197.220": true,
+	// Azure's WireServer, the same address in every Azure region; SSRF guards
+	// list it next to 169.254.169.254.
+	"168.63.129.16": true,
 }
 
 // isSequentialOctets reports whether the four octets form a strictly
@@ -798,7 +872,11 @@ func isSyntheticOctets(ip net.IP) bool {
 // document, immediately before a dotted number: `RFC 6749 §4.1.2.1`,
 // `Req 4.2.1.1:`, `section 4.2.1.1`, `clause 3.1.2.1`. Checked against the
 // lower-cased text before a match.
-var sectionRefRe = regexp.MustCompile(`(?:§|\bsections?|\bsec\.|\bclauses?|\brequirements?|\breq\.?|\bannex|\bappendix|\barticles?|\bchapters?|\bsubsections?|\bparagraphs?|\bpara\.)\s*[#:.]?\s*$`)
+var sectionRefRe = regexp.MustCompile(`(?:§|\bsections?|\bsec\.|\bclauses?|\brequirements?|\breq\.?|\bannex|\bappendix|\barticles?|\bchapters?|\bsubsections?|\bparagraphs?|\bpara\.)\s*[#:.]?\s*$` +
+	// `RFC 5280, 4.1.2.5` and `RFC 9309 2.3.1.4`: the RFC number is the keyword.
+	`|\brfc\s*\d{1,5}\s*,?\s*$` +
+	// the second end of a range, `§§6.2.1–6.2.1.1`
+	`|(?:§|\bsections?)\s*\d+(?:\.\d+)+\s*[-\x{2013}\x{2014}]\s*$`)
 
 // sectionNumberMaxOctet bounds how large a section number's components are. A
 // standard's numbering is small (PCI DSS 12.10.7.3, CIS 5.2.17.9, RFC 6749
@@ -857,4 +935,58 @@ func isLicenseBasename(name string) bool {
 		return true
 	}
 	return strings.HasPrefix(lower, "license-") || strings.HasPrefix(lower, "licence-")
+}
+
+// packedPathRe matches a number glued to a negative fraction, `7-.21`: the
+// shorthand of minified SVG path data, found in no address, version or date.
+var packedPathRe = regexp.MustCompile(`\d-\.\d`)
+
+// quotedAlone reports whether the match at [start,end) is the whole content of
+// a quoted string, `"10.0.0.1"`: an address someone wrote down, even on a line
+// that otherwise carries geometry.
+func quotedAlone(content []byte, start, end int) bool {
+	if start < 1 || end >= len(content) {
+		return false
+	}
+	q := content[start-1]
+	return (q == '"' || q == '\'' || q == '`') && content[end] == q
+}
+
+// reverseZoneAfter returns "in-addr" or "ip6" when the match ending at end is
+// followed by `.in-addr.arpa` or `.ip6.arpa` (any case), "" otherwise.
+func reverseZoneAfter(content []byte, end int) string {
+	rest := strings.ToLower(string(content[end:min(len(content), end+14)]))
+	switch {
+	case strings.HasPrefix(rest, ".in-addr.arpa"):
+		return "in-addr"
+	case strings.HasPrefix(rest, ".ip6.arpa"):
+		return "ip6"
+	}
+	return ""
+}
+
+// reverseIPv4 returns d.c.b.a for a.b.c.d.
+func reverseIPv4(ip net.IP) net.IP {
+	v4 := ip.To4()
+	return net.IPv4(v4[3], v4[2], v4[1], v4[0])
+}
+
+// isWellKnownOID reports whether a dotted quad is an object identifier of an arc
+// that certificate code spells out by hand: X.520 attribute types (2.5.4.N:
+// 2.5.4.3 commonName, 2.5.4.6 countryName), X.509 certificate extensions
+// (2.5.29.N) and the RFC 8410 curve OIDs (1.3.101.110-113: X25519, X448,
+// Ed25519, Ed448). Those ranges are allocated address space, but a host there
+// written next to `"countryName"` would be a coincidence nobody has met.
+func isWellKnownOID(ip net.IP) bool {
+	v4 := ip.To4()
+	if v4 == nil {
+		return false
+	}
+	switch {
+	case v4[0] == 2 && v4[1] == 5 && (v4[2] == 4 || v4[2] == 29):
+		return true
+	case v4[0] == 1 && v4[1] == 3 && v4[2] == 101 && v4[3] >= 110 && v4[3] <= 113:
+		return true
+	}
+	return false
 }
